@@ -1,0 +1,66 @@
+\documentclass[../main.tex]{subfiles}
+\begin{document}
+
+\section{Phát hiện đối tượng với YOLO}
+
+YOLO là mô hình phát hiện đối tượng một giai đoạn, xử lý đồng thời bài toán định vị và phân loại trên toàn bộ ảnh trong một lượt duy nhất. Mô hình YOLO chia ảnh đầu vào thành lưới các cell, mỗi cell dự đoán:
+\begin{itemize}
+    \item Một số lượng cố định bounding box, mỗi box gồm $(x, y, w, h)$ — tâm và kích thước box (chuẩn hóa theo cell);
+    \item Điểm tin cậy (confidence score) phản ánh xác suất tồn tại đối tượng trong box đó;
+    \item Phân phối xác suất theo các class đối tượng cần phát hiện.
+\end{itemize}
+
+Sau bước dự đoán, thuật toán \textbf{Non-Maximum Suppression} được áp dụng để loại bỏ các box trùng lặp cùng phát hiện một đối tượng, dựa trên ngưỡng IoU.
+
+Hai tham số quan trọng khi suy luận là ngưỡng tin cậy (\texttt{conf}) — loại bỏ các phát hiện có độ tin cậy thấp, và ngưỡng IoU dùng cho NMS — box nào có IoU với box đã giữ vượt ngưỡng này sẽ bị loại bỏ vì được coi là trùng lặp.
+
+\section{Theo dõi đa đối tượng (Multi-Object Tracking)}
+
+MOT yêu cầu gán một ID nhất quán cho mỗi đối tượng trong video, dựa trên các phát hiện (detections) độc lập ở từng khung hình. Nhóm em sử dụng \textbf{tracking-by-detection}: ở mỗi khung hình, detector trả về một tập box; bộ tracker thực hiện đối sánh (association) các box mới với các track đang tồn tại.
+
+\subsection{Bộ lọc Kalman và mô hình chuyển động}
+
+Để dự đoán vị trí của một track ở khung hình kế tiếp trước khi có phát hiện mới, nhóm em sử dụng \textbf{bộ lọc Kalman} mô hình hóa trạng thái đối tượng (vị trí, vận tốc) và cập nhật dự đoán dựa trên quan sát mới theo công thức dự đoán - cập nhật tuần tự, giúp giảm nhiễu và nội suy vị trí khi mất phát hiện tạm thời.
+
+\subsection{Đối sánh dữ liệu (Data Association)}
+
+Việc ghép cặp detection — track được giải bằng \textbf{thuật toán Hungarian} trên ma trận chi phí, trong đó chi phí giữa một detection và một track có thể kết hợp khoảng cách hình học (IoU) và khoảng cách đặc trưng ngoại hình (appearance embedding).
+
+\subsection{BoT-SORT}
+
+\textbf{BoT-SORT} là một cải tiến của thuật toán SORT/ByteTrack, bổ sung:
+\begin{itemize}
+    \item \textbf{Camera motion compensation} — bù trừ chuyển động của camera giữa các khung hình, giúp dự đoán Kalman chính xác hơn khi góc quay thay đổi;
+    \item \textbf{Appearance embedding (Re-ID)} tùy chọn, kết hợp đặc trưng ngoại hình vào chi phí đối sánh, đề phòng việc bị che khuất hoặc 2 ID di chuyển đè lên nhau;
+    \item \textbf{Track buffer} — Lưu giữ các ID không xuất hiện trong số lượng khung hình nhất định, cho phép phục hồi ID khi đối tượng xuất hiện trở lại sau che khuất ngắn.
+\end{itemize}
+
+\section{Phân loại đội bóng bằng OSNet và K-Means}
+
+Để phân loại cầu thủ thuộc đội bóng nào, hệ thống cần trích xuất được đặc trưng màu áo và gom cụm chúng. Quá trình này được thực hiện qua hai bước: trích xuất đặc trưng ngoại hình bằng mạng OSNet và phân loại không giám sát bằng K-Means.
+
+\subsection{Trích xuất đặc trưng ngoại hình với OSNet}
+\textbf{OSNet} vốn là một kiến trúc mạng nơ-ron tích chập chuyên biệt cho bài toán Tái nhận diện người đi bộ (Re-Identification - Re-ID). Mạng được thiết kế nhẹ và hiệu quả thông qua các khối \textit{omni-scale} tổng hợp đặc trưng ở nhiều tỉ lệ thụ cảm (receptive field) khác nhau. 
+
+Thay vì dùng OSNet để nhận diện danh tính từng cá nhân (Re-ID truyền thống), đồ án tận dụng khả năng biểu diễn xuất sắc của OSNet để trích xuất một vector đặc trưng (embedding) phản ánh chính xác màu sắc và họa tiết áo đấu của cầu thủ. Việc sử dụng pretrained weight giúp mô hình phân biệt ngoại hình rất tốt mà không cần fine-tune lại riêng cho lĩnh vực bóng đá.
+
+\subsection{Phân cụm K-Means}
+Sau khi có tập embedding ngoại hình trích xuất từ vùng thân cầu thủ (đã loại bỏ nhiễu từ phần đầu và chân), thuật toán \textbf{K-Means} được áp dụng để tìm $K=2$ tâm cụm $\{\boldsymbol{\mu}_0, \boldsymbol{\mu}_1\}$ đại diện cho màu áo của hai đội. Do hai đội bóng mặc áo có màu sắc khác biệt rõ rệt, nên embedding ngoại hình sẽ tự nhiên phân tách thành hai cụm tương ứng. Sau khi huấn luyện (fit) trên một tập mẫu ở những khung hình đầu tiên (warm-up), một cầu thủ mới chỉ cần tính khoảng cách đến hai tâm cụm để được gán nhãn đội bóng.
+
+\section{Phép biến đổi Homography và hiệu chỉnh camera}
+
+\textbf{Homography} là một phép biến đổi xạ ảnh (projective transformation) giữa hai mặt phẳng, biểu diễn bởi ma trận $3\times3$:
+\begin{equation}
+\begin{bmatrix} x' \\ y' \\ w' \end{bmatrix} =
+\mathbf{H}
+\begin{bmatrix} x \\ y \\ 1 \end{bmatrix}, \qquad
+\mathbf{H} =
+\begin{bmatrix} h_{11} & h_{12} & h_{13} \\ h_{21} & h_{22} & h_{23} \\ h_{31} & h_{32} & h_{33} \end{bmatrix}
+\end{equation}
+với tọa độ ảnh cuối cùng thu được sau khi chuẩn hóa $(x'/w',\ y'/w')$.
+
+Vì sân bóng là một mặt phẳng nên có một phép homography duy nhất ánh xạ mọi điểm trên sân từ góc camera nghiêng sang tọa độ tương ứng trên sơ đồ sân nhìn từ trên xuống. Để tính được $\mathbf{H}$, cần tối thiểu 4 cặp điểm tương ứng ($\text{pixel} \leftrightarrow \text{tọa độ sân chuẩn}$) không thẳng hàng; $\mathbf{H}$ được giải bằng phương pháp \textbf{RANSAC} để loại bỏ các điểm tương ứng bị nhiễu.
+
+Một khi tính ra $\mathbf{H}$, vị trí của bất kỳ cầu thủ nào trên ảnh có thể được chiếu sang minimap, cho phép thấy vị trí chiến thuật của toàn bộ cầu thủ trên sơ đồ sân chuẩn.
+
+\end{document}

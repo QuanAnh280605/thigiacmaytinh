@@ -1,0 +1,50 @@
+\documentclass[../main.tex]{subfiles}
+\begin{document}
+
+\section{Kết quả trực quan}
+
+Hình~\ref{fig:demo_result} là khung hình trích từ video kết quả, thể hiện toàn bộ các thành phần đầu ra: ellipse + track ID cho từng cầu thủ (màu đỏ/xanh phân theo đội, màu vàng cho trọng tài), điểm tròn đỏ là các keypoint sân được phát hiện, nhãn ``ball'' kèm độ tin cậy cho quả bóng, và minimap ở góc dưới-phải hiển thị vị trí toàn bộ đối tượng trên sơ đồ sân.
+
+% \begin{figure}[H]
+% \centering
+% \includegraphics[width=0.95\linewidth]{demo_frame.png}
+% \caption{Kết quả pipeline tại khung hình. Tổng cộng 22 track đối tượng đang hoạt động.}
+% \label{fig:demo_result}
+% \end{figure}
+
+Quan sát kết quả cho thấy:
+\begin{itemize}
+    \item Việc phân loại đội theo màu áo (đỏ, xanh) hoạt động ổn định — các ellipse được tô đúng theo hai màu phân biệt rõ rệt theo cụm K-Means;
+    \item Vị trí cầu thủ trên minimap khớp tương đối tốt với bố trí thực tế trên sân, cho thấy phép homography và làm trơn EMA hoạt động hợp lý;
+    \item Quả bóng được phát hiện với độ tin cậy thấp — phản ánh đúng đặc điểm đối tượng nhỏ, dễ bị che khuất bởi cầu thủ tranh chấp;
+    \item Tên cầu thủ hiển thị (ví dụ ``Vinícius Jr'', ``Bellingham'', ``Saka'') — \emph{không khớp} với cầu thủ thực tế xuất hiện trong video do đây là gán cứng (mock data).
+\end{itemize}
+
+\section{Thảo luận}
+
+\subsection{Điểm mạnh của hệ thống}
+
+\begin{itemize}
+    \item \textbf{Kiến trúc module hóa rõ ràng:} từng thành phần (detection, tracking, team classification, homography, name registry) được tách lớp độc lập, dễ thay thế hoặc nâng cấp riêng lẻ;
+    \item \textbf{Phân loại đội không cần nhãn:} sử dụng học không giám sát (K-Means trên embedding Re-ID) loại bỏ nhu cầu thu thập dữ liệu gán nhãn màu áo cho từng trận đấu cụ thể;
+    \item \textbf{Cơ chế cache theo track\_id:} tránh chạy lại OSNet trên cùng một đối tượng đã được phân loại;
+    \item \textbf{Làm trơn homography theo thời gian:} giảm rung/giật vị trí trên minimap, cải thiện trải nghiệm xem so với việc dùng homography thô từng khung hình.
+\end{itemize}
+
+\subsection{Hạn chế}
+
+\paragraph{Danh sách roster cầu thủ bị sai lệch:} danh sách \texttt{TEAM\_ROSTERS} được gán cứng trong mã nguồn. Nguyên nhân là hệ thống không có cơ chế tự động xác định đội bóng thực tế từ video, nên \texttt{TEAM\_ROSTERS} phải được cấu hình thủ công cho mỗi trận đấu, và bước cấu hình này không được đồng bộ với video đầu vào.
+
+\paragraph{Tên cầu thủ không có cơ sở định danh thật:} Hệ thống gán tên \emph{ngẫu nhiên} trong roster cho mỗi track — không có cơ sở liên kết một track cụ thể với một cầu thủ thật cụ thể. Do đó tên hiển thị mang tính minh họa giao diện hơn là một kết quả định danh đáng tin cậy.
+
+\paragraph{Độ tin cậy phát hiện bóng thấp:} Bóng là đối tượng nhỏ và thường bị che khuất trong các pha tranh chấp đông người — ngưỡng \texttt{conf=0.15} giúp giảm bỏ sót nhưng làm tăng khả năng phát hiện nhầm.
+
+\subsection{Hướng cải tiến}
+
+\begin{itemize}
+    \item Xây dựng cơ chế cấu hình roster theo trận đấu (ví dụ truyền tên hai đội và danh sách cầu thủ qua tham số đầu vào) để loại bỏ việc gán nhầm roster;
+    \item Bổ sung mô hình nhận diện số áo để gán tên cầu thủ có cơ sở thực tế hơn;
+    \item Đánh giá định lượng bằng các chỉ số chuẩn cho MOT (MOTA, IDF1) nếu có dữ liệu ground-truth, để đo khách quan hiệu quả theo dõi và tỉ lệ ID switch.
+\end{itemize}
+
+\end{document}

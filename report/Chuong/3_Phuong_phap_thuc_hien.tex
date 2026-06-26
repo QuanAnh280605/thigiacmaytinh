@@ -1,0 +1,116 @@
+\documentclass[../main.tex]{subfiles}
+\begin{document}
+
+\section{Kiến trúc tổng thể hệ thống}
+
+Kiến trúc tổng thể của pipeline xử lý gồm 5 nhóm thành phần chính hoạt động song song và phối hợp trên từng khung hình video: (1) phát hiện đa mô hình, (2) theo dõi đối tượng, (3) phân loại đội bóng, (4) hiệu chỉnh camera/homography, và (5) trực quan hóa.
+
+% \begin{figure}[H]
+%     \centering
+%     \includegraphics[width=\linewidth]{pipeline}
+%     \caption{Sơ đồ quy trình xử lý (Pipeline)}
+%     \label{fig:pipeline}
+% \end{figure}
+
+\section{Module phát hiện đối tượng}
+
+Ba mô hình YOLO được nạp độc lập và chạy suy luận riêng biệt trên mỗi khung hình:
+
+\begin{table}[H]
+\centering
+\caption{Cấu hình ba mô hình YOLO trong hệ thống}
+\label{tab:yolo_models}
+\begin{tabular}{@{}p{2.6cm}p{3.6cm}p{2cm}p{2cm}p{2.6cm}@{}}
+\toprule
+\textbf{Mô hình} & \textbf{Nhiệm vụ} & \textbf{conf} & \textbf{iou} & \textbf{Lớp đầu ra} \\
+\midrule
+\texttt{player.pt} & Phát hiện cầu thủ/thủ môn/trọng tài & 0.50 & 0.50 & player, goalkeeper, referee \\
+\texttt{ball.pt} & Phát hiện quả bóng & 0.15 & 0.50 & ball \\
+\texttt{field.pt} & Phát hiện 32 keypoint sân & 0.50* & --- & keypoints (x, y, conf) \\
+\bottomrule
+\end{tabular}
+\\[2mm]
+\footnotesize *Ngưỡng áp dụng khi lọc keypoint trong bước tính homography.
+\end{table}
+
+Ngưỡng tin cậy (\texttt{conf}) của mô hình bóng được đặt thấp (0.15) so với mô hình cầu thủ (0.50), vì quả bóng có kích thước pixel rất nhỏ và dễ bị che khuất, nên cần một ngưỡng thấp hơn để giảm tỉ lệ miss detection.
+
+\section{Module theo dõi đối tượng (Tracking)}
+
+Phát hiện từ mô hình \texttt{player.pt} được tách thành hai nhóm: (i) các đối tượng cần theo dõi liên tục — \texttt{player} và \texttt{goalkeeper}, và (ii) \texttt{referee}, được xử lý riêng không qua tracker vì không cần phân loại đội. Nhóm (i) được đưa vào \textbf{BoT-SORT} với cấu hình:
+
+\begin{itemize}
+    \item \texttt{reid\_weights = osnet\_x0\_25\_msmt17.pt} — trọng số OSNet phiên bản nhẹ dùng nội bộ trong tracker;
+    \item \texttt{with\_reid = False} — tắt nhánh Re-ID nội bộ của BoT-SORT, vì hệ thống dùng một bộ trích xuất OSNet riêng (OSNet x1\_0) ở module phân loại đội với độ chính xác cao hơn;
+    \item \texttt{track\_buffer = 120} khung hình — track được giữ "sống" tối đa 120 khung hình (khoảng 4.8 giây tại 25 fps) sau khi mất phát hiện khớp, cho phép phục hồi ID sau khi cầu thủ bị che khuất trong các tình huống tranh chấp bóng đông người.
+\end{itemize}
+
+Lớp \texttt{Tracker} đóng gói lời gọi mô hình YOLO, lọc class theo dõi, chuyển định dạng phát hiện sang $(x_1,y_1,x_2,y_2,\text{conf},\text{cls})$ và gọi \texttt{BotSort.update()}, trả về danh sách đối tượng \texttt{Track} (gồm \texttt{track\_id}, \texttt{bbox}, \texttt{class\_name}, \texttt{conf}) cho các đối tượng đang theo dõi, cùng danh sách trọng tài riêng biệt không có ID theo dõi.
+
+\section{Module phân loại đội bóng}
+
+\subsection{Trích xuất đặc trưng}
+
+Lớp \texttt{OSNetExtractor} nạp mô hình \texttt{osnet\_x1\_0} đã huấn luyện trước, với một bước tiền xử lý quan trọng: từ vùng cắt (crop) bounding box của cầu thủ, hệ thống chỉ giữ lại \textbf{phần thân} (cắt bỏ $1/5$ phía trên — tương ứng đầu — và $1/5$ phía dưới — tương ứng chân/giày), nhằm loại bỏ các vùng ảnh ít đặc trưng cho màu áo và tập trung embedding vào vùng áo đấu — yếu tố phân biệt đội rõ rệt nhất.
+
+\subsection{Pha khởi động (warm-up) và pha suy luận}
+
+Module phân loại đội hoạt động theo hai pha tách biệt:
+
+\begin{enumerate}
+    \item \textbf{Warm-up (thu thập mẫu):} Trong \texttt{n\_frames\_fit = 60} khung hình đầu tiên, hệ thống chỉ thu thập embedding của mọi cầu thủ phát hiện được (hàm \texttt{collect}), không gán đội. Sau khung hình thứ 60, K-Means được huấn luyện (\texttt{fit}) trên toàn bộ tập embedding thu thập được.
+    \item \textbf{Suy luận (inference):} Sau khi \texttt{fit} thành công, mỗi track chỉ được trích embedding và phân loại \textbf{một lần duy nhất} (kết quả được lưu cache theo \texttt{track\_id}), tránh lãng phí tính toán lặp lại không cần thiết cho cùng một đối tượng đã được gán đội.
+\end{enumerate}
+
+\subsection{Độ tin cậy của phân loại đội}
+
+Ngoài việc gán nhãn đội (\texttt{team\_id} $\in \{0,1\}$) bằng tâm cụm gần nhất, hệ thống còn tính một \textbf{độ tin cậy} dựa trên khoảng cách tương đối giữa embedding và hai tâm cụm:
+\begin{equation}
+\text{conf} = \text{clip}\left(0.5 + \frac{|d_1 - d_0|}{2 \cdot \Delta_\mu},\ 0.5,\ 1.0\right)
+\end{equation}
+trong đó $d_0, d_1$ là khoảng cách từ embedding đến tâm cụm 0 và 1, còn $\Delta_\mu = \lVert \boldsymbol{\mu}_0 - \boldsymbol{\mu}_1 \rVert$ là khoảng cách giữa hai tâm cụm. Một điểm nằm chính giữa hai cụm (mơ hồ về đội) sẽ có $\text{conf} \approx 0.5$, còn một điểm gần sát một tâm cụm sẽ có $\text{conf} \to 1.0$.
+
+Trường hợp đặc biệt là \textbf{thủ môn}: vì áo thủ môn thường có màu khác biệt hoàn toàn so với cả hai đội (không tuân theo giả thiết phân cụm theo màu áo đồng đội), hệ thống không dùng embedding cho thủ môn mà gán đội theo \textbf{vị trí không gian} — thủ môn ở nửa sân bên trái khung hình được gán team 0, bên phải gán team 1, với độ tin cậy mặc định 1.0.
+
+\section{Module gán tên cầu thủ}
+
+Do hệ thống không thực hiện nhận diện khuôn mặt hay đọc số áo, việc gán \emph{tên} cụ thể cho từng track là không thể xác định một cách chính xác từ ảnh. Thay vào đó, đồ án áp dụng một chiến lược gán tên dựa trên \textbf{danh sách đăng ký} cố định cho mỗi đội, nhằm mục đích minh họa trực quan hóa giống giao diện đồ họa truyền hình thể thao thực tế:
+
+\begin{itemize}
+    \item Mỗi đội có một danh sách 10 tên cầu thủ ngoài sân và 1 tên thủ môn;
+    \item Khi một track mới được xác định đội, một tên \emph{chưa từng được sử dụng} trong roster của đội đó được gán ngẫu nhiên cho track;
+    \item Nếu toàn bộ tên trong roster đã được dùng nhưng track gắn với tên đó đã không còn active (track bị mất, ví dụ do ra khỏi khung hình), tên đó được tái sử dụng cho track mới;
+    \item Thủ môn luôn được gán đúng 1 tên thủ môn cố định của đội.
+\end{itemize}
+
+Cơ chế này đảm bảo không có hai track \emph{đang hoạt động đồng thời} bị gán cùng một tên, đồng thời tái sử dụng tên một cách hợp lý khi track bị ngắt và một track mới xuất hiện (ví dụ do ID switch — hiện tượng tracker đổi ID cho cùng một đối tượng vật lý).
+
+\section{Module hiệu chỉnh camera và Homography}
+
+\subsection{Cấu hình sân chuẩn}
+
+Lớp \texttt{SoccerPitchConfiguration} định nghĩa kích thước sân chuẩn (đơn vị cm): chiều rộng 7000, chiều dài 12000, cùng các kích thước vòng cấm, khung thành, vòng tròn giữa sân. Thuộc tính \texttt{vertices} sinh ra 32 điểm đặc trưng chuẩn (giao điểm các đường biên, góc vòng cấm, điểm phạt đền, v.v.), tương ứng từng điểm với một trong 32 keypoint mà mô hình \texttt{field.pt} được huấn luyện để phát hiện. Danh sách \texttt{PITCH\_EDGES} định nghĩa các cạnh nối giữa các điểm này để vẽ khung sân trên minimap.
+
+\subsection{Tính toán homography mỗi khung hình}
+
+Với mỗi khung hình, mô hình \texttt{field.pt} trả về tọa độ pixel và độ tin cậy của 32 keypoint. Hàm \texttt{compute\_homography} lọc các keypoint có độ tin cậy $\geq 0.5$ và khác $(0,0)$ (giá trị mặc định khi điểm không xuất hiện trong khung hình do góc camera), tạo tập điểm tương ứng pixel $\leftrightarrow$ tọa độ sân chuẩn (đã nhân hệ số \texttt{MINIMAP\_SCALE}), rồi gọi \texttt{cv2.findHomography} với phương pháp RANSAC (ngưỡng reprojection 5.0) — yêu cầu tối thiểu 4 điểm khớp.
+
+\subsection{Làm trơn theo thời gian (Temporal Smoothing)}
+
+Vì keypoint có thể bị phát hiện không ổn định giữa các khung hình liên tiếp (do nhiễu, che khuất, hoặc khung hình mà một số điểm nằm ngoài tầm camera), ma trận $\mathbf{H}$ được làm trơn bằng trung bình trượt theo hàm mũ (Exponential Moving Average):
+\begin{equation}
+\mathbf{H}_{\text{smooth}}^{(t)} = 0.7\, \mathbf{H}_{\text{smooth}}^{(t-1)} + 0.3\, \mathbf{H}_{\text{new}}^{(t)}
+\end{equation}
+giúp giảm hiện tượng "giật" (jitter) của minimap khi homography thô dao động mạnh giữa các khung hình liền kề.
+
+\section{Module trực quan hóa}
+
+\subsection{Vẽ annotation trên khung hình}
+
+Hàm \texttt{draw} hiển thị mỗi cầu thủ bằng một hình ellipse tại điểm chân, kèm nhãn văn bản gồm track ID, tên cầu thủ (nếu đã được gán) và độ tin cậy phát hiện. Màu sắc ellipse và nhãn được quyết định theo: màu đội hoặc màu mặc định theo lớp đối tượng (cầu thủ/thủ môn/trọng tài) trong giai đoạn warm-up.
+
+\subsection{Minimap và phép chiếu}
+
+Hàm \texttt{build\_detections} tính điểm chân (trung điểm cạnh dưới bounding box) của mọi cầu thủ/trọng tài và tâm hình học của box bóng, rồi chiếu các điểm này qua $\mathbf{H}_{\text{smooth}}$ bằng hàm \texttt{perspectiveTransform} của OpenCV. Hàm \texttt{draw\_minimap} vẽ một sơ đồ sân 2D từ các \texttt{vertices} và \texttt{PITCH\_EDGES} đã định nghĩa, sau đó đặt các điểm tròn tại vị trí đã chiếu — màu theo đội, kích thước riêng cho bóng. Minimap được chèn (overlay) vào góc dưới-phải của khung hình gốc với hệ số trong suốt 0.85/0.15 (hàm \texttt{overlay\_minimap}), tự động co kích thước nếu vượt quá $3/8$ chiều rộng khung hình.
+
+\end{document}

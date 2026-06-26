@@ -1,0 +1,30 @@
+\documentclass[../main.tex]{subfiles}
+\begin{document}
+
+\section{Bối cảnh và động lực}
+
+Phân tích video trong bóng đá — môn thể thao có tốc độ di chuyển nhanh, mật độ cầu thủ cao và nhiều sự kiện diễn ra đồng thời trên một không gian rộng. Việc tự động hóa quá trình quan sát, theo dõi và thống kê các đối tượng trong trận đấu (cầu thủ, trọng tài, quả bóng) mang lại giá trị thực tiễn lớn cho công tác huấn luyện, bình luận trực tiếp, phân tích chiến thuật hậu trận đấu và sản xuất nội dung truyền hình.
+
+Đây là các bước thực hiện của bài toán:
+\begin{itemize}
+    \item \textbf{Object Detection} — phát hiện cầu thủ, thủ môn, trọng tài và quả bóng trên từng khung hình;
+    \item \textbf{Multi-Object Tracking (MOT)} — duy trì định danh nhất quán cho từng đối tượng qua các khung hình liên tiếp;
+    \item \textbf{Re-Identification (Re-ID)} — nhận diện lại đối tượng sau khi bị che khuất hoặc mất dấu tạm thời;
+    \item \textbf{Phân loại/phân cụm không giám sát} — xác định đội bóng của từng cầu thủ dựa trên màu áo;
+    \item \textbf{Keypoint Detection \& Camera Calibration} — xác định các điểm đặc trưng của sân bóng để tính toán phép chiếu từ ảnh máy quay sang sơ đồ sân chuẩn (homography).
+\end{itemize}
+
+\section{Mục tiêu bài toán}
+
+\textbf{Đầu vào:} Một đoạn video quay trận đấu bóng đá từ góc camera cố định, độ phân giải cao, khung hình theo thời gian thực.
+
+\textbf{Đầu ra:} Video được chú thích với các thông tin:
+\begin{enumerate}
+    \item Bounding box và định danh (track ID) của từng cầu thủ, thủ môn, trọng tài;
+    \item Nhãn đội bóng (team 0 / team 1) được tô màu riêng biệt cho từng cầu thủ;
+    \item Tên cầu thủ được gán cho từng track ID dựa trên danh sách đăng ký;
+    \item Vị trí và độ tin cậy phát hiện quả bóng;
+    \item Minimap hiển thị vị trí của toàn bộ đối tượng trên sơ đồ sân, được cập nhật thông qua phép chiếu homography.
+\end{enumerate}
+
+\end{document}
